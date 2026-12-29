@@ -1,0 +1,331 @@
+#!/usr/bin/env python3
+"""Talks to a 2026 Steam Controller over hidraw. Prints JSON lines.
+
+  watch          Follow controllers on nodes another process has open. Prints a
+                 line on every change and exits once no other process has one open.
+  identify ID    Buzz the controller, without disconnecting it.
+  poweroff ID    Turn the controller off.
+
+ID is a power_supply name (steam-SERIAL) or a hidraw node name (hidrawN).
+
+Opening a hidraw node makes the hid-steam driver remove the gamepad and battery
+until it is closed. If another process, normally Steam, already has it open, one
+more reader changes nothing. That is why "watch" and "identify" never open an
+unheld node. "identify" uses the gamepad's rumble instead when there is one.
+"""
+
+import fcntl
+import glob
+import json
+import os
+import re
+import select
+import struct
+import sys
+import time
+
+PRODUCTS = ("1302", "1303", "1304", "1305")
+DEVICE_RE = re.compile(r"[0-9A-F]{4}:28DE:([0-9A-F]{4})\.[0-9A-F]{4}")
+# The Puck's charging-pin interface: usage page FF00, usage 2.
+POGO_DESCRIPTOR = bytes((0x06, 0x00, 0xFF, 0x09, 0x02))
+
+REPORT_BATTERY = 0x43
+REPORT_WIRELESS = 0x79
+REPORTS_INPUT = (0x42, 0x45, 0x47)
+WIRELESS_DISCONNECT = 1
+WIRELESS_CONNECT = 2
+BATTERY = struct.Struct("<BBBHHHHHH")
+CHARGE_STATES = {1: "discharging", 2: "charging", 4: "full"}
+
+HOLD_CHECK_SECONDS = 1
+RESCAN_SECONDS = 10
+DETAIL_SECONDS = 10  # voltage and temperature drift constantly
+SILENCE_SECONDS = 20  # a connected controller sends its battery every few seconds
+HAPTIC_PULSE = 0x81
+SIDE_BOTH = 2
+FEATURE_CONTROLLER = 1
+TURN_OFF_CONTROLLER = 0x9F
+EV_FF = 0x15
+FF_RUMBLE = 0x50
+# struct ff_effect with a rumble payload, and struct input_event (64-bit).
+FF_EFFECT = struct.Struct("<HhHHHHH2xHH28x")
+INPUT_EVENT = struct.Struct("<qqHHi")
+EVIOCSFF = 0x40000000 | (FF_EFFECT.size << 16) | (ord("E") << 8) | 0x80
+HIDIOCSFEATURE_64 = 0xC0000000 | (64 << 16) | (ord("H") << 8) | 0x06
+
+
+def is_2026_device(path):
+    match = DEVICE_RE.fullmatch(os.path.basename(path))
+    return bool(match) and match.group(1) in PRODUCTS
+
+
+def find_nodes(sys_root="/sys"):
+    """Map hidraw node names to the power_supply names on the same interface."""
+    nodes = {}
+    for entry in glob.glob(f"{sys_root}/class/hidraw/hidraw*"):
+        device = os.path.realpath(entry + "/device")
+        if not is_2026_device(device):
+            continue
+        try:
+            with open(device + "/report_descriptor", "rb") as f:
+                if f.read(5) == POGO_DESCRIPTOR:
+                    continue
+        except OSError:
+            continue
+        # The driver puts hidraw on a sibling of the device that has the battery.
+        siblings = glob.glob(os.path.dirname(device) + "/*/power_supply/steam-*")
+        nodes[os.path.basename(entry)] = [
+            os.path.basename(s)
+            for s in siblings
+            if is_2026_device(os.path.dirname(os.path.dirname(s)))
+        ]
+    return nodes
+
+
+def held_links(names, proc_root="/proc"):
+    """Map /proc fd links of other processes to the nodes in names they hold."""
+    wanted = {"/dev/" + name: name for name in names}
+    links = {}
+    for fd in glob.iglob(f"{proc_root}/[0-9]*/fd/*"):
+        try:
+            target = os.readlink(fd)
+            if target not in wanted:
+                continue
+            with open(os.path.dirname(os.path.dirname(fd)) + "/cmdline", "rb") as f:
+                # Two copies of this script must not keep each other alive.
+                if b"steam-controller-hid" in f.read():
+                    continue
+        except OSError:
+            continue
+        links[fd] = wanted[target]
+    return links
+
+
+def held_nodes(names, proc_root="/proc"):
+    """The nodes in names that another process has open."""
+    return set(held_links(names, proc_root).values())
+
+
+def still_held(links):
+    for link, name in links.items():
+        try:
+            if os.readlink(link) != "/dev/" + name:
+                return False
+        except OSError:
+            return False
+    return True
+
+
+def signed16(value):
+    return value - 65536 if value > 32767 else value
+
+
+def decode_battery(report):
+    if len(report) < BATTERY.size or report[0] != REPORT_BATTERY:
+        return None
+    _, state, level, millivolts, _, _, milliamps, _, temp = BATTERY.unpack_from(report)
+    if level > 100:
+        return None
+    return {
+        "percent": level,
+        "status": CHARGE_STATES.get(state, "reading"),
+        "volts": millivolts / 1000,
+        "milliamps": signed16(milliamps),
+        "celsius": temp / 1000,
+    }
+
+
+class Tracker:
+    """Which controllers are connected, and their last battery report."""
+
+    def __init__(self):
+        self.seen = {}  # node -> battery fields, empty until the first report
+        self.heard = {}  # node -> time of the last report
+
+    def feed(self, name, report, now):
+        if not report:
+            return
+        self.heard[name] = now
+        if report[0] == REPORT_WIRELESS:
+            if report[1:2] == bytes((WIRELESS_DISCONNECT,)):
+                self.drop(name)
+            elif report[1:2] == bytes((WIRELESS_CONNECT,)):
+                self.seen.setdefault(name, {})
+        elif report[0] in REPORTS_INPUT:
+            self.seen.setdefault(name, {})
+        else:
+            battery = decode_battery(report)
+            if battery:
+                self.seen[name] = battery
+
+    def drop(self, name):
+        self.seen.pop(name, None)
+
+    def expire(self, now):
+        for name in list(self.seen):
+            if now - self.heard.get(name, now) > SILENCE_SECONDS:
+                self.drop(name)
+
+    def controllers(self):
+        return [{"node": name, **self.seen[name]} for name in sorted(self.seen)]
+
+
+def headline(controllers):
+    """The part of the state worth reporting at once."""
+    return [(c["node"], c.get("percent"), c.get("status")) for c in controllers]
+
+
+def emit(held, controllers):
+    print(json.dumps({"held": held, "controllers": controllers}), flush=True)
+
+
+def watch():
+    fds = {}
+    links = {}
+    tracker = Tracker()
+    printed = None
+    printed_at = next_check = next_rescan = 0
+    try:
+        while True:
+            now = time.monotonic()
+            if now >= next_check:
+                next_check = now + HOLD_CHECK_SECONDS
+                if now >= next_rescan or not still_held(links):
+                    next_rescan = now + RESCAN_SECONDS
+                    links = held_links(find_nodes())
+                    held = set(links.values())
+                    # Let go at once so the gamepad can come back.
+                    for fd in [fd for fd, name in fds.items() if name not in held]:
+                        tracker.drop(fds.pop(fd))
+                        os.close(fd)
+                    for name in held - set(fds.values()):
+                        try:
+                            fds[os.open("/dev/" + name, os.O_RDONLY | os.O_NONBLOCK)] = name
+                        except OSError:
+                            continue
+                    if not fds:
+                        break
+            for fd in select.select(list(fds), [], [], HOLD_CHECK_SECONDS)[0]:
+                try:
+                    while True:
+                        tracker.feed(fds[fd], os.read(fd, 64), time.monotonic())
+                except BlockingIOError:
+                    continue
+                except OSError:  # unplugged
+                    tracker.drop(fds.pop(fd))
+                    os.close(fd)
+                    next_check = next_rescan = 0
+            now = time.monotonic()
+            tracker.expire(now)
+            current = tracker.controllers()
+            if (
+                printed is None
+                or headline(current) != headline(printed)
+                or (current != printed and now - printed_at >= DETAIL_SECONDS)
+            ):
+                emit(True, current)
+                printed, printed_at = current, now
+            # Input arrives at about 240 Hz and the kernel queues 64 reports, so
+            # collect them in batches instead of waking up for each one.
+            time.sleep(0.15)
+    finally:
+        for fd in fds:
+            os.close(fd)
+    emit(False, [])
+
+
+def resolve(target, nodes):
+    """The hidraw node for a power_supply or node name."""
+    if target in nodes:
+        return target
+    matches = [name for name, supplies in nodes.items() if target in supplies]
+    if len(matches) != 1:
+        raise SystemExit(f"no single hidraw node for {target}")
+    return matches[0]
+
+
+def find_gamepad(supplies, sys_root="/sys"):
+    """The event node with rumble that belongs to one of these power supplies."""
+    for supply in supplies:
+        for entry in glob.glob(f"{sys_root}/class/power_supply/{supply}/device/input/input*/event*"):
+            try:
+                with open(os.path.dirname(entry) + "/capabilities/ff") as f:
+                    if f.read().strip() != "0":
+                        return os.path.basename(entry)
+            except OSError:
+                continue
+    return None
+
+
+def rumble(fd):
+    effect = bytearray(FF_EFFECT.pack(FF_RUMBLE, -1, 0, 0, 0, 300, 0, 0xC000, 0xC000))
+    fcntl.ioctl(fd, EVIOCSFF, effect)  # the kernel fills in the effect id
+    effect_id = FF_EFFECT.unpack(effect)[1]
+    for _ in range(3):
+        os.write(fd, INPUT_EVENT.pack(0, 0, EV_FF, effect_id, 1))
+        time.sleep(0.5)
+
+
+def identify(target):
+    nodes = find_nodes()
+    node = resolve(target, nodes)
+    gamepad = find_gamepad(nodes[node])
+    if gamepad:
+        path, buzz = "/dev/input/" + gamepad, rumble
+    elif held_nodes([node]):
+        path, buzz = "/dev/" + node, haptic_pulses
+    else:
+        raise SystemExit("no gamepad to buzz")
+    fd = os.open(path, os.O_RDWR)
+    try:
+        buzz(fd)
+    finally:
+        os.close(fd)
+
+
+def haptic_pulses(fd):
+    for _ in range(3):
+        # 500 us on, 500 us off, 300 times: a 0.3 s buzz.
+        os.write(fd, struct.pack("<BBHHH", HAPTIC_PULSE, SIDE_BOTH, 500, 500, 300))
+        time.sleep(0.5)
+
+
+def poweroff(target):
+    fd = os.open("/dev/" + resolve(target, find_nodes()), os.O_RDWR)
+    try:
+        send_poweroff(fd)
+    finally:
+        os.close(fd)
+
+
+def send_poweroff(fd):
+    report = bytearray(64)
+    report[:7] = bytes((FEATURE_CONTROLLER, TURN_OFF_CONTROLLER, 4)) + b"off!"
+    fcntl.ioctl(fd, HIDIOCSFEATURE_64, report)
+    # Stay open until it is gone. Closing sooner makes the driver register a
+    # controller that is already shutting down.
+    deadline = time.monotonic() + 4
+    while time.monotonic() < deadline:
+        if not select.select([fd], [], [], 0.5)[0]:
+            continue
+        try:
+            event = os.read(fd, 64)
+        except OSError:
+            return
+        if event[:2] == bytes((REPORT_WIRELESS, WIRELESS_DISCONNECT)):
+            return
+
+
+def main(argv):
+    if argv == ["watch"]:
+        watch()
+        return
+    commands = {"identify": identify, "poweroff": poweroff}
+    if len(argv) != 2 or argv[0] not in commands:
+        raise SystemExit(__doc__)
+    commands[argv[0]](argv[1])
+    print(json.dumps({"ok": True}))
+
+
+if __name__ == "__main__":
+    main(sys.argv[1:])

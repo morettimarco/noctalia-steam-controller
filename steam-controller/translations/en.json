@@ -1,0 +1,46 @@
+{
+  "title": "Steam Controller",
+  "controller_n": "Controller {n}",
+  "status": {
+    "charging": "Charging",
+    "discharging": "On battery",
+    "full": "Fully charged",
+    "reading": "Reading…",
+    "disconnected": "No controller connected"
+  },
+  "panel": {
+    "battery": "Battery",
+    "identify": "Identify",
+    "identify_hint": "Buzzes the controller three times.",
+    "poweroff": "Power off",
+    "poweroff_confirm": "Click to confirm",
+    "disconnected": "No controller connected. Press the Steam button to turn it on.",
+    "no_python": "Install python3 to use Identify and Power off, and to see the battery while Steam is running.",
+    "lizard": "Identify as keyboard",
+    "lizard_hint": "The controller acts as a mouse and keyboard (lizard mode). Turn it off to play non-Steam games. Lasts until you restart.",
+    "lizard_deferred": "Another app, usually Steam, is using the controller. Changes apply once it lets go.",
+    "lizard_missing": "The hid_steam kernel module isn't loaded, so this can't be changed.",
+    "settings": "Settings"
+  },
+  "notify": {
+    "low": "Battery low: {percent}% left."
+  },
+  "error": {
+    "no_pkexec": "pkexec is needed to change \"Identify as keyboard\", but it isn't installed.",
+    "lizard_failed": "\"Identify as keyboard\" wasn't changed. Check that a polkit agent is running.",
+    "lizard_timeout": "\"Identify as keyboard\" wasn't changed: the password prompt timed out.",
+    "action_failed": "The controller didn't respond. Make sure it's on and try again."
+  },
+  "settings": {
+    "notify_low": {
+      "label": "Low battery notification",
+      "description": "Notify once each time the battery runs low."
+    },
+    "low_threshold": {
+      "label": "Low battery level",
+      "description": "Percentage at which the battery counts as low."
+    },
+    "show_percent": { "label": "Show percentage" },
+    "hide_when_disconnected": { "label": "Hide when disconnected" }
+  }
+}

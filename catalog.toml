@@ -1,0 +1,14 @@
+# Index of the plugins in this source. Keep it in step with each plugin.toml.
+
+[[plugin]]
+id = "morettimarco/steam-controller"
+name = "Steam Controller"
+version = "0.1.0"
+updated_at = 1798587222
+added_at = 1798587222
+author = "morettimarco"
+license = "MIT"
+icon = "device-gamepad-2"
+description = "Steam Controller battery and status, lizard mode toggle, identify and power off."
+plugin_api = 43
+tags = ["bar", "panel", "service", "gaming", "hardware", "indicator"]
