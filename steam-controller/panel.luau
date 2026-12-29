@@ -37,15 +37,21 @@ local function details(c)
   return table.concat(parts, "  ·  ")
 end
 
+local UNAVAILABLE_OPACITY = 0.4
+
 local function actions(c)
   local enabled = status.helper and busy == nil
-  local confirming = confirmOff == c.id
+  local canPowerOff = status.helper and not c.wired
+  local confirming = confirmOff == c.id and canPowerOff
   return ui.row({ gap = 8 }, {
     ui.button({
       key = "identify-" .. c.id,
       text = tr("panel.identify"),
       glyph = "device-gamepad-2",
-      variant = "secondary",
+      -- Unavailable buttons become a faded outline. A running command (busy)
+      -- keeps the normal look, so the buttons don't flicker.
+      variant = if status.helper then "secondary" else "outline",
+      opacity = if status.helper then 1 else UNAVAILABLE_OPACITY,
       flexGrow = 1,
       enabled = enabled,
       tooltip = if status.viaHidraw then nil else tr("panel.identify_hint"),
@@ -58,9 +64,10 @@ local function actions(c)
       key = "poweroff-" .. c.id,
       text = if confirming then tr("panel.poweroff_confirm") else tr("panel.poweroff"),
       glyph = "power",
-      variant = if confirming then "destructive" else "secondary",
+      variant = if not canPowerOff then "outline" elseif confirming then "destructive" else "secondary",
+      opacity = if canPowerOff then 1 else UNAVAILABLE_OPACITY,
       flexGrow = 1,
-      enabled = enabled,
+      enabled = enabled and canPowerOff,
       onClick = function()
         if confirming then
           confirmOff = nil
@@ -99,6 +106,9 @@ local function card(c, index, count)
   -- The helper only speaks the 2026 controller's protocol.
   if not string.match(c.id, "^steam%-controller%-") then
     table.insert(children, actions(c))
+    if c.wired then
+      table.insert(children, note(tr("panel.poweroff_wired")))
+    end
   end
   return ui.column({ key = c.id, gap = 10, padding = 12, radius = 12, fill = "surface_container" }, children)
 end

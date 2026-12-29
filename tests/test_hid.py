@@ -146,4 +146,23 @@ class Identify(unittest.TestCase):
         self.assertIsNone(self.opened_path(None, set()))
 
 
+class PowerOff(unittest.TestCase):
+    def send(self, *reports):
+        r, w = os.pipe()
+        self.addCleanup(os.close, r)
+        self.addCleanup(os.close, w)
+        for report in reports:
+            os.write(w, report)
+        with mock.patch.object(sch.fcntl, "ioctl"), \
+             mock.patch.object(sch.time, "monotonic", side_effect=[0, 1, 5]):
+            sch.send_poweroff(r)
+
+    def test_disconnect_is_success(self):
+        self.send(b"\x79\x01")
+
+    def test_staying_on_is_an_error(self):
+        with self.assertRaises(SystemExit):
+            self.send(b"\x42\x00")
+
+
 unittest.main()

@@ -13,6 +13,7 @@ local power = require("./lib/power.luau")
 local alerts = require("./lib/alerts.luau")
 
 local SUPPLY_DIR = "/sys/class/power_supply"
+local HIDRAW_DIR = "/sys/class/hidraw"
 local HID_DIR = "/sys/bus/hid/devices"
 local LIZARD_PARAM = "/sys/module/hid_steam/parameters/lizard_mode"
 -- Fixed command lines: nothing is ever interpolated into a root command.
@@ -49,6 +50,12 @@ local function readLizard()
   return if string.match(text, "^[Y1]") then "on" else "off"
 end
 
+-- A 2026 controller on a USB cable, which ignores the power-off command.
+local function isWired(dir)
+  local text = noctalia.readFile(dir .. "/device/uevent")
+  return text ~= nil and power.isWired(text)
+end
+
 local function readSysfs()
   local list = {}
   for _, name in noctalia.listDir(SUPPLY_DIR) or {} do
@@ -57,6 +64,7 @@ local function readSysfs()
       local text = noctalia.readFile(SUPPLY_DIR .. "/" .. name .. "/uevent")
       local controller = text and power.fromUevent(name, text)
       if controller then
+        controller.wired = isWired(SUPPLY_DIR .. "/" .. name)
         table.insert(list, controller)
       end
     end
@@ -142,6 +150,7 @@ local function startWatch()
     for _, entry in reply.controllers or {} do
       local controller = power.fromHelper(entry)
       if controller then
+        controller.wired = isWired(HIDRAW_DIR .. "/" .. controller.id)
         table.insert(heldControllers, controller)
       end
     end
@@ -196,7 +205,7 @@ local function runAction(op, id)
     setBusy(nil)
     if result == nil or result.exitCode ~= 0 then
       noctalia.log(op .. " failed: " .. noctalia.string.trim(result and result.stderr or "could not start"))
-      noctalia.notifyError(title(), noctalia.tr("error.action_failed"))
+      noctalia.notifyError(title(), noctalia.tr(if op == "poweroff" then "error.poweroff_failed" else "error.action_failed"))
     end
     refresh()
   end

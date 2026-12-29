@@ -17,7 +17,8 @@ Shows your Steam Controller's battery in the Noctalia bar. Click it to switch th
   | Controller | Battery | Identify and Power off |
   | --- | --- | --- |
   | 2026 model on the wireless Puck | Tested | Tested |
-  | 2026 model over USB cable or Bluetooth | Should work, untested | Should work, untested |
+  | 2026 model over a USB cable | Tested | Identify should work. Power off isn't available: the controller stays on while plugged in |
+  | 2026 model over Bluetooth | Should work, untested | Should work, untested |
   | 2015 model | Should work, untested | Not supported |
 
 - `python3`, for Identify, Power off, and the battery while Steam is running. Everything else works without it.

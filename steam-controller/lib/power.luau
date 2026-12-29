@@ -10,6 +10,7 @@ export type Controller = {
   volts: number?,
   milliamps: number?,
   celsius: number?,
+  wired: boolean?, -- on a USB cable
 }
 
 local M = {}
@@ -64,6 +65,11 @@ function M.fromUevent(name: string, text: string): Controller?
     milliamps = microamps and signed16(microamps / 1000),
     celsius = decidegrees and decidegrees / 10,
   }
+end
+
+-- Whether a HID device's uevent text is a 2026 controller on a USB cable.
+function M.isWired(uevent: string): boolean
+  return string.find(uevent, "HID_ID=0003:000028DE:00001302", 1, true) ~= nil
 end
 
 -- One entry of the helper's "battery" output.

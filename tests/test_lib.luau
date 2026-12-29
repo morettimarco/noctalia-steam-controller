@@ -6,6 +6,9 @@ local function eq(got, want, what)
   assert(got == want, `{what}: got {got}, want {want}`)
 end
 
+eq(power.isWired("DRIVER=hid-steam\nHID_ID=0003:000028DE:00001302\n"), true, "cable")
+eq(power.isWired("DRIVER=hid-steam\nHID_ID=0003:000028DE:00001304\n"), false, "puck")
+
 -- Captured from a 2026 controller on the Puck (serial replaced).
 local IBEX = [[DEVTYPE=power_supply
 POWER_SUPPLY_NAME=steam-FXA000000000X

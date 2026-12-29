@@ -314,6 +314,8 @@ def send_poweroff(fd):
             return
         if event[:2] == bytes((REPORT_WIRELESS, WIRELESS_DISCONNECT)):
             return
+    # Over a USB cable the controller accepts the command but stays on.
+    raise SystemExit("the controller is still on")
 
 
 def main(argv):

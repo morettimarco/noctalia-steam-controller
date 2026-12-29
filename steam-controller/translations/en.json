@@ -14,6 +14,7 @@
     "identify_hint": "Buzzes the controller three times.",
     "poweroff": "Power off",
     "poweroff_confirm": "Click to confirm",
+    "poweroff_wired": "Unplug the USB cable to turn the controller off.",
     "disconnected": "No controller connected. Press the Steam button to turn it on.",
     "no_python": "Install python3 to use Identify and Power off, and to see the battery while Steam is running.",
     "lizard": "Identify as keyboard",
@@ -29,6 +30,7 @@
     "no_pkexec": "pkexec is needed to change \"Identify as keyboard\", but it isn't installed.",
     "lizard_failed": "\"Identify as keyboard\" wasn't changed. Check that a polkit agent is running.",
     "lizard_timeout": "\"Identify as keyboard\" wasn't changed: the password prompt timed out.",
+    "poweroff_failed": "The controller is still on. Try again, or hold the Steam button to turn it off.",
     "action_failed": "The controller didn't respond. Make sure it's on and try again."
   },
   "settings": {
