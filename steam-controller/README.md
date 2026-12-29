@@ -47,7 +47,7 @@ In the panel you can see the battery's voltage, temperature and charging current
 | --- | --- | --- | --- |
 | `notify_low` | `bool` | `true` | Low battery notification. Notifies once each time the battery runs low. |
 | `low_threshold` | `int` | `20` | Low battery level, in percent, 5 to 50. |
-| `show_percent` | `bool` | `true` | Show percentage. Bar widget setting. |
+| `show_percent` | `bool` | `true` | Show percentage next to the icon, or below it on a vertical bar. Bar widget setting. |
 | `hide_when_disconnected` | `bool` | `false` | Hide the bar widget when no controller is connected. |
 
 ## Notes
